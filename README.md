@@ -210,6 +210,10 @@ journalctl -u qemu-ubuntu-server -f
 vncviewer localhost:5901  # Port = 5900 + vncPort
 ```
 
+## Applying Changes
+
+`nixos-rebuild switch` never restarts a running VM, nor the helper units a VM depends on (`vfio-pci-bind`, `prepare-qemu-image-<name>`). Changed VM settings, including the list of passed-through PCI devices, take effect the next time the VM unit is restarted by hand or the host reboots.
+
 ## Module Structure
 
 ```

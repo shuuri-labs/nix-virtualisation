@@ -172,6 +172,9 @@ in {
         description = "Bind specific PCI devices to VFIO";
         wantedBy = [ "multi-user.target" ];
         before = [ "multi-user.target" ];
+        # a restart stops every vm that requires this unit; a changed device list
+        # applies on the next reboot or manual restart
+        restartIfChanged = false;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;

@@ -14,6 +14,8 @@ let
       description = "Prepare QEMU image: ${name}";
       wantedBy = [ "multi-user.target" ];
       before = [ "qemu-${name}.service" ];
+      # a restart stops every vm that requires this unit
+      restartIfChanged = false;
       
       serviceConfig = {
         Type = "oneshot";
