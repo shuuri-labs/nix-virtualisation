@@ -6,6 +6,11 @@ let
   baseImageDirectory = cfg.baseImageDirectory;
   helpers            = import ./helpers.nix { inherit lib pkgs; };
 
+  # per-vm runtime directory, created by systemd and removed when the unit stops
+  runtimeDirectory = name: "qemu-vm/${name}";
+  consoleSocket    = name: "/run/${runtimeDirectory name}/console.sock";
+  qmpSocket        = name: "/run/${runtimeDirectory name}/qmp.sock";
+
   hostBridgeNames = lib.unique (lib.flatten (lib.mapAttrsToList (_: v: v.hostBridges) cfg.services));
   pciAddresses    = lib.unique (lib.flatten (lib.mapAttrsToList (_: v:
                      lib.map (h: h.address) v.pciHosts) cfg.services));
@@ -85,6 +90,18 @@ in {
           echo "VM image ${name} already exists, skipping creation"
         fi
       '';
+
+      # press the guest's power button over qmp and give it stopTimeout seconds to
+      # shut down. whatever is still running afterwards gets systemd's KillSignal.
+      # a qemu started without a qmp socket goes straight to KillSignal.
+      stopScript = ''
+        [ -n "''${MAINPID:-}" ] || exit 0
+        [ -S '${qmpSocket name}' ] || exit 0
+
+        { printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"system_powerdown"}'; sleep 1; } \
+          | socat - 'UNIX-CONNECT:${qmpSocket name}' || true
+        timeout ${toString v.stopTimeout} tail --pid="$MAINPID" -f /dev/null || true
+      '';
     in {
       description       = "QEMU VM: ${name}";
       wantedBy          = [ "multi-user.target" ];
@@ -92,7 +109,7 @@ in {
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
       requires          = lib.optionals (v.pciHosts != []) [ "vfio-pci-bind.service" ]
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
-      path              = [ pkgs.qemu pkgs.socat pkgs.cdrkit ];
+      path              = [ pkgs.qemu pkgs.socat ];
       # never bounce a running vm on nixos-rebuild switch; unit changes (new qemu,
       # image, settings) take effect on the next manual restart or host reboot
       restartIfChanged  = false;
@@ -101,6 +118,7 @@ in {
         Type           = "simple";
         Restart        = v.restart;
         ReadWritePaths = [ imageDirectory ];
+        RuntimeDirectory = runtimeDirectory name;
         ExecStartPre   = pkgs.writeShellScript "qemu-${name}-pre.sh" preScript;
         ExecStart      = ''
           ${pkgs.qemu}/bin/qemu-system-x86_64 \
@@ -123,7 +141,8 @@ in {
                    "-m" (toString v.memory) "-smp" (toString v.smp)
                    "-device" "usb-ehci" "-device" "usb-tablet"
                    "-display" "vnc=:${toString v.vncPort}"
-                   "-serial" "unix:/tmp/${name}-console.sock,server,nowait"
+                   "-serial" "unix:${consoleSocket name},server=on,wait=off"
+                   "-qmp" "unix:${qmpSocket name},server=on,wait=off"
                    "-boot" "order=${v.bootOrder}"
                  ]
               
@@ -144,11 +163,11 @@ in {
               ++ helpers.mkExtraArgs          v.extraArgs
             )}
         '';
-        # Critical systemd settings for graceful shutdown
-        ExecStop   = "${pkgs.coreutils}/bin/kill -s SIGRTMIN+3 $MAINPID";
-        KillSignal = "SIGRTMIN+3";
-        TimeoutStopSec = "10min";
-        KillMode   = "mixed";
+        ExecStop       = pkgs.writeShellScript "qemu-${name}-stop.sh" stopScript;
+        # qemu quits cleanly on SIGTERM, without involving the guest
+        KillSignal     = "SIGTERM";
+        TimeoutStopSec = v.stopTimeout + 30;
+        KillMode       = "mixed";
       };
     }
     )) cfg.services
@@ -189,7 +208,7 @@ in {
     # console aliases
     environment.shellAliases = lib.mapAttrs' (n: _: {
       name  = "console-${n}";
-      value = "sudo socat UNIX-CONNECT:/tmp/${n}-console.sock stdio";
+      value = "sudo socat UNIX-CONNECT:${consoleSocket n} stdio";
     }) cfg.services;
   };
 }
