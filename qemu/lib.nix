@@ -100,6 +100,12 @@ let
         description = "systemd Restart= policy of the VM unit.";
       };
       
+      stopTimeout  = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 90;
+        description = "Seconds the guest gets to shut down after its power button is pressed when the VM unit stops. After that QEMU is told to quit.";
+      };
+
       # Disk configuration
       diskSizeGB   = lib.mkOption { 
         type = lib.types.ints.positive; 

@@ -177,6 +177,7 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 | `usbHosts` | list | `[]` | USB devices to pass through (`{ vendorId; productId; }`) |
 | `extraArgs` | list | `[]` | Extra QEMU arguments, each without its leading dash |
 | `restart` | enum | `"always"` | systemd `Restart=` policy of the VM unit |
+| `stopTimeout` | int | `90` | Seconds the guest gets to shut down when the unit stops |
 | `cloudInit` | submodule | - | Cloud-init configuration |
 
 ### Cloud-init Options
@@ -222,6 +223,14 @@ journalctl -u ubuntu-server -f
 # Connect via VNC
 vncviewer localhost:5901  # Port = 5900 + vncPort
 ```
+
+### Shutdown
+
+Stopping a VM unit (including at host shutdown) presses the guest's ACPI power button through QEMU's QMP socket and waits up to `stopTimeout` seconds for the guest to power off. A guest that is still running after that is cut off: QEMU is told to quit. A clean shutdown therefore needs a guest that reacts to the power button.
+
+### Sockets
+
+Each running VM has a directory `/run/qemu-vm/<name>/` holding `console.sock` (serial console, what the `console-<name>` alias connects to) and `qmp.sock` (QEMU machine protocol).
 
 Because the unit carries the VM's name, do not give a VM the name of another systemd service on the host.
 

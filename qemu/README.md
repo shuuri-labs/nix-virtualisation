@@ -169,8 +169,11 @@ The seed ISO is rebuilt whenever these options change and attached on the next V
 sudo systemctl start vm-name
 sudo systemctl stop vm-name
 
-# View console
-console-vm-name  # (automatically created alias)
+# Serial console (alias for socat on /run/qemu-vm/vm-name/console.sock)
+console-vm-name
+
+# Stop gracefully: presses the guest's power button, waits up to stopTimeout seconds
+sudo systemctl stop vm-name
 
 # View logs
 journalctl -u vm-name -f
