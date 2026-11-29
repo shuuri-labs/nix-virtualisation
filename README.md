@@ -10,6 +10,7 @@ A declarative NixOS module for managing QEMU virtual machines. Define your entir
 - **Cloud-init Integration** - Automatic Linux VM provisioning with user-data, metadata, and network configuration
 - **Hardware Passthrough** - PCI device passthrough with automatic VFIO binding and USB device passthrough
 - **Network Management** - Host bridge support, automatic TAP interface creation, and MAC address generation
+- **No libvirt** - Each VM is a plain QEMU process in a systemd unit
 - **UEFI Support** - OVMF firmware for Windows and modern OS installations
 - **VNC and Serial Console** - Every VM gets a VNC display and a serial console socket
 
@@ -44,7 +45,7 @@ Pick the highest level you need; each one turns on the ones above it.
 
 ```nix
 {
-  # QEMU, libvirtd and the bridge helper
+  # QEMU and the kernel modules it needs; turned on automatically once a VM is defined
   virtualisation.base.enable = true;
 
   # base + IOMMU/VFIO for hardware passthrough
@@ -140,7 +141,7 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `virtualisation.base.enable` | bool | on when `bareMetal` or `intel` is | Enable base virtualization (libvirtd, QEMU packages) |
+| `virtualisation.base.enable` | bool | on when a VM is defined, or `bareMetal` or `intel` is on | QEMU packages and kernel modules |
 | `virtualisation.bareMetal.enable` | bool | on when `intel` is | Enable IOMMU/VFIO for device passthrough |
 | `virtualisation.intel.enable` | bool | `false` | Enable Intel-specific KVM features |
 | `virtualisation.qemu.manager.imageDirectory` | string | `/var/lib/vm/images` | Directory for VM disk images |

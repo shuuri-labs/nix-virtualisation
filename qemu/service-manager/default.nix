@@ -16,7 +16,17 @@ let
                      lib.map (h: h.address) v.pciHosts) cfg.services));
 in {
   config = lib.mkIf (cfg.services != {}) {
-    virtualisation.libvirtd.allowedBridges =  hostBridgeNames;
+    virtualisation.base.enable = true;
+
+    # qemu attaches a vm to a host bridge through its bridge helper, which only
+    # touches the bridges listed in /etc/qemu/bridge.conf
+    security.wrappers.qemu-bridge-helper = {
+      setuid = true;
+      owner  = "root";
+      group  = "root";
+      source = "${pkgs.qemu}/libexec/qemu-bridge-helper";
+    };
+    environment.etc."qemu/bridge.conf".text = lib.concatMapStringsSep "\n" (br: "allow ${br}") hostBridgeNames;
 
     networking.firewall.extraCommands = lib.mkAfter ''
       ${lib.concatStringsSep "\n"
