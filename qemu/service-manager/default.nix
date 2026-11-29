@@ -33,6 +33,24 @@ in {
       base = if useBaseImage then "${baseImageDirectory}/${v.baseImage}.qcow2" else null;
       format = "qcow2";
 
+      # NoCloud seed: a volume labelled cidata holding the files below. built in
+      # the store, so a changed config is a new iso on the next vm start
+      cloudInitFiles = lib.filterAttrs (_: text: text != null) {
+        "user-data"      = v.cloudInit.userData;
+        "meta-data"      = if v.cloudInit.metaData != null then v.cloudInit.metaData else ''
+          instance-id: ${name}
+          local-hostname: ${name}
+        '';
+        "network-config" = v.cloudInit.networkConfig;
+      };
+      cloudInitIso = pkgs.runCommand "${name}-cloud-init.iso" { nativeBuildInputs = [ pkgs.cdrkit ]; } ''
+        mkdir cidata
+        ${lib.concatStrings (lib.mapAttrsToList (file: text: ''
+          cp ${pkgs.writeText file text} cidata/${file}
+        '') cloudInitFiles)}
+        genisoimage -output $out -volid cidata -joliet -rock cidata
+      '';
+
       preScript = ''
         #!/usr/bin/env bash
         set -euo pipefail
@@ -66,34 +84,6 @@ in {
         else
           echo "VM image ${name} already exists, skipping creation"
         fi
-
-        ${lib.optionalString v.cloudInit.enable ''
-          # 3) Generate cloud-init ISO if enabled
-          cloudInitIso='${imageDirectory}/${name}-cloud-init.iso'
-          cloudInitDir=$(mktemp -d)
-          trap "rm -rf $cloudInitDir" EXIT
-          
-          ${lib.optionalString (v.cloudInit.userData != null) ''
-            echo '${v.cloudInit.userData}' > "$cloudInitDir/user-data"
-          ''}
-          ${lib.optionalString (v.cloudInit.metaData != null) ''
-            echo '${v.cloudInit.metaData}' > "$cloudInitDir/meta-data"
-          ''}
-          ${lib.optionalString (v.cloudInit.networkConfig != null) ''
-            echo '${v.cloudInit.networkConfig}' > "$cloudInitDir/network-config"
-          ''}
-          
-          # Create cloud-init ISO if it doesn't exist or if config changed
-          if [ ! -f "$cloudInitIso" ]; then
-            echo "Creating cloud-init ISO for VM ${name}..."
-            ${pkgs.cdrkit}/bin/genisoimage \
-              -output "$cloudInitIso" \
-              -volid cidata \
-              -joliet \
-              -rock \
-              "$cloudInitDir"
-          fi
-        ''}
       '';
     in {
       description       = "QEMU VM: ${name}";
@@ -144,7 +134,7 @@ in {
               
               # cloud-init ISO mounting
               ++ lib.optionals v.cloudInit.enable [
-                   "-drive" "file=${imageDirectory}/${name}-cloud-init.iso,if=ide,index=1,media=cdrom,readonly=on"
+                   "-drive" "file=${cloudInitIso},if=ide,index=1,media=cdrom,readonly=on"
                  ]
 
               # bridges, PCI & USB passthrough, extra args

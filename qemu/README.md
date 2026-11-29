@@ -127,7 +127,7 @@ virtualisation.qemu.manager = {
 
 - **Base images**: `/var/lib/vm/images/base/` (e.g., `ubuntu-22.04.qcow2`) — set with `baseImageDirectory`
 - **VM disks**: `/var/lib/vm/images/` (e.g., `ubuntu-server.qcow2`) — set with `imageDirectory`
-- **Cloud-init ISOs**: `/var/lib/vm/images/` (e.g., `ubuntu-server-cloud-init.iso`)
+- **Cloud-init ISOs**: built in the Nix store, nothing to manage on disk
 
 VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` set gets a full copy of the base image, grown to `diskSizeGB`; a VM with `baseImage = null` gets a blank disk of `diskSizeGB`. Existing disks are never recreated or shrunk.
 
@@ -143,8 +143,10 @@ VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` s
 ## Cloud-init File Types
 
 - **user-data**: Main configuration (users, packages, commands)
-- **meta-data**: Instance metadata (hostname, instance-id)
+- **meta-data**: Instance metadata (hostname, instance-id); defaults to the VM name for both
 - **network-config**: Network configuration (static IP, etc.)
+
+The seed ISO is rebuilt whenever these options change and attached on the next VM start. It lives in the world-readable Nix store, so keep secrets out of it. cloud-init applies user-data once per `instance-id`: change it in `metaData` to make a provisioned guest apply a new config.
 
 ## Workflow
 
