@@ -28,13 +28,15 @@ in {
     };
     environment.etc."qemu/bridge.conf".text = lib.concatMapStringsSep "\n" (br: "allow ${br}") hostBridgeNames;
 
+    # the firewall reruns these on every reload without flushing FORWARD, so
+    # each rule is only added when it is not there yet
     networking.firewall.extraCommands = lib.mkAfter ''
       ${lib.concatStringsSep "\n"
         (map (br: ''
-          iptables -A FORWARD -i ${br} -j ACCEPT
-          iptables -A FORWARD -o ${br} -j ACCEPT
+          iptables -C FORWARD -i ${br} -j ACCEPT 2>/dev/null || iptables -A FORWARD -i ${br} -j ACCEPT
+          iptables -C FORWARD -o ${br} -j ACCEPT 2>/dev/null || iptables -A FORWARD -o ${br} -j ACCEPT
         '') hostBridgeNames)}
-    ''; # add firewall rule to block traffic from VMs to non-router mac addresses (TODO)
+    '';
 
     # ensure VM disk dir exists
     systemd.tmpfiles.rules = [ "d ${imageDirectory} 0755 root root - -" ];

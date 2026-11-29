@@ -10,7 +10,7 @@ in
 
   config = lib.mkIf cfg.enable {
     boot = {
-      kernelParams = [ "iommu=on" "iommu=pt" ];
+      kernelParams = [ "iommu=pt" ];
       initrd.kernelModules = [ "vfio_iommu_type1" "vfio_pci" ];
     };
   };
