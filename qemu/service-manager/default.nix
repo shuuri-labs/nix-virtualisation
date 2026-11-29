@@ -109,7 +109,7 @@ in {
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
       requires          = lib.optionals (v.pciHosts != []) [ "vfio-pci-bind.service" ]
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
-      path              = [ pkgs.qemu pkgs.socat pkgs.coreutils ];
+      path              = [ pkgs.qemu pkgs.socat ];
       # never bounce a running vm on nixos-rebuild switch; unit changes (new qemu,
       # image, settings) take effect on the next manual restart or host reboot
       restartIfChanged  = false;
