@@ -183,10 +183,15 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `enable` | bool | Enable cloud-init ISO generation |
-| `userData` | string | Cloud-config user data |
-| `metaData` | string | Instance metadata |
-| `networkConfig` | string | Network configuration (Netplan v2 format) |
+| `enable` | bool | Build a NoCloud seed ISO and attach it as a CD-ROM |
+| `userData` | string/null | Contents of `user-data` |
+| `metaData` | string/null | Contents of `meta-data`; defaults to `instance-id` and `local-hostname` set to the VM name |
+| `networkConfig` | string/null | Contents of `network-config` (Netplan v2 format) |
+
+The ISO is built in the Nix store, so it is rebuilt whenever these options change and attached on the next VM start. Two consequences:
+
+- The store is world-readable: do not put secrets in these options.
+- cloud-init applies user-data once per `instance-id`. To make an already-provisioned guest apply a changed config, change `instance-id` in `metaData` as well.
 
 ## Directory Structure
 
@@ -195,8 +200,7 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 ├── images/
 │   ├── base/                    # Cached base images
 │   │   └── ubuntu-22.04.qcow2
-│   ├── ubuntu-server.qcow2      # VM disk images
-│   └── ubuntu-server-cloud-init.iso
+│   └── ubuntu-server.qcow2      # VM disk images
 ```
 
 ## Management Commands

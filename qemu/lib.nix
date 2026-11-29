@@ -53,24 +53,24 @@ let
 
   cloudInit = lib.types.submodule {
     options = {
-      enable = lib.mkEnableOption "cloud-init configuration";
+      enable = lib.mkEnableOption "a cloud-init NoCloud seed ISO, attached as a CD-ROM. Its contents are world-readable in the Nix store";
       
       userData = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Cloud-init user-data content or path to file.";
+        description = "Contents of the user-data file.";
       };
       
       metaData = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Cloud-init meta-data content or path to file.";
+        description = "Contents of the meta-data file. Defaults to an instance-id and local-hostname equal to the VM name.";
       };
       
       networkConfig = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Cloud-init network-config content or path to file.";
+        description = "Contents of the network-config file.";
       };
     };
   };
