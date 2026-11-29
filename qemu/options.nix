@@ -2,7 +2,7 @@
 
 let
   qemuLib = import ./lib.nix { inherit lib; };
-  inherit (qemuLib.types) image usbHost pciHost portForward tap cloudInit service;
+  inherit (qemuLib.types) image service;
 in
 {
   options.virtualisation.qemu.manager = { 
@@ -29,8 +29,7 @@ in
           enable = true;
           baseImage = "ubuntu-22.04";
           hostBridges = [ "br0" ];
-          portForwards = [ { hostPort = 22; vmPort = 22; } ];
-          pciHosts = [ { address = "0000:00:00.0"; } ];
+          pciHosts = [ { address = "01:00.0"; } ];
           usbHosts = [ { vendorId = "046d"; productId = "082d"; } ];
           vncPort = 1;
           extraArgs = [ "nographic" ];

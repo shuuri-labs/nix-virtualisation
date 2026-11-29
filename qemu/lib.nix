@@ -10,18 +10,17 @@ let
         type        = lib.types.nullOr (lib.types.either lib.types.str lib.types.package);
         default     = null;
         description = ''
-          Remote URL or local path to fetch the image from.
-          If local path, prefix with: file://
+          URL to fetch the image from (needs `sourceSha256`), or a package or
+          store path that already is the image.
         '';
       };
 
       sourceSha256 = lib.mkOption {
         type        = lib.types.nullOr lib.types.str;
         default     = null;
-        description = '' 
-          Required if `source` is a remote URL.  
-          If source is a local path, prefix with: file://
-          You can get the sha256 by running `nix-prefetch-url <url>`
+        description = ''
+          Hash of the download; required when `source` is a URL.
+          Get it with `nix-prefetch-url <url>`.
         '';
       };
 
@@ -49,20 +48,6 @@ let
   pciHost = lib.types.submodule {
       options = {
         address = lib.mkOption { type = lib.types.str; };
-    };
-  };
-
-  portForward = lib.types.submodule {
-    options = {
-      hostPort = lib.mkOption { type = lib.types.ints.positive; };
-      vmPort   = lib.mkOption { type = lib.types.ints.positive; };
-    };
-  };
-
-  tap = lib.types.submodule {
-    options = {
-      name = lib.mkOption { type = lib.types.str; };
-      macAddress = lib.mkOption { type = lib.types.str; };
     };
   };
 
@@ -105,12 +90,15 @@ let
       memory       = lib.mkOption { type = lib.types.ints.positive; default = 512; };
       smp          = lib.mkOption { type = lib.types.ints.positive; default = 2; };
       hostBridges  = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
-      portForwards = lib.mkOption { type = lib.types.listOf portForward; default = []; };
       pciHosts     = lib.mkOption { type = lib.types.listOf pciHost; default = []; };
       usbHosts     = lib.mkOption { type = lib.types.listOf usbHost; default = []; };
       vncPort      = lib.mkOption { type = lib.types.ints.between 0 99; };
       extraArgs    = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
-      restart      = lib.mkOption { type = lib.types.str; default = "always"; };
+      restart      = lib.mkOption {
+        type = lib.types.enum [ "no" "on-success" "on-failure" "on-abnormal" "on-watchdog" "on-abort" "always" ];
+        default = "always";
+        description = "systemd Restart= policy of the VM unit.";
+      };
       
       # Disk configuration
       diskSizeGB   = lib.mkOption { 
@@ -129,7 +117,7 @@ let
       bootOrder = lib.mkOption {
         type = lib.types.str;
         default = "cd";
-        description = "Boot order: 'cd' for CD-ROM first, 'dc' for disk first.";
+        description = "QEMU -boot order letters: 'c' is the first disk, 'd' the first CD-ROM. 'cd' tries the disk first, 'dc' the CD-ROM first.";
       };
       
       # Cloud-init support  
@@ -142,6 +130,6 @@ let
 in
 {
   types = {
-    inherit image usbHost pciHost portForward tap cloudInit service;
+    inherit image usbHost pciHost cloudInit service;
   };
 } 

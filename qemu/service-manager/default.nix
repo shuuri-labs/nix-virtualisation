@@ -7,7 +7,6 @@ let
   helpers            = import ./helpers.nix { inherit lib pkgs; };
 
   hostBridgeNames = lib.unique (lib.flatten (lib.mapAttrsToList (_: v: v.hostBridges) cfg.services));
-  vncPorts        = map (n: 5900 + n) (lib.collect lib.isInt (lib.mapAttrsToList (_: v: v.vncPort) cfg.services));
   pciAddresses    = lib.unique (lib.flatten (lib.mapAttrsToList (_: v:
                      lib.map (h: h.address) v.pciHosts) cfg.services));
 in {
@@ -21,8 +20,6 @@ in {
           iptables -A FORWARD -o ${br} -j ACCEPT
         '') hostBridgeNames)}
     ''; # add firewall rule to block traffic from VMs to non-router mac addresses (TODO)
-
-    networking.firewall.allowedTCPPorts = vncPorts;
 
     # ensure VM disk dir exists
     systemd.tmpfiles.rules = [ "d ${imageDirectory} 0755 root root - -" ];
@@ -152,7 +149,6 @@ in {
 
               # bridges, PCI & USB passthrough, extra args
               ++ helpers.mkTapArgs            v.hostBridges cfg.hostName name v.smp
-              # ++ helpers.mkUserNetArgs        name v.portForwards
               ++ helpers.mkPciPassthroughArgs v.pciHosts
               ++ helpers.mkUsbPassthroughArgs v.usbHosts
               ++ helpers.mkExtraArgs          v.extraArgs
