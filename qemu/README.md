@@ -39,7 +39,7 @@ virtualisation.qemu.manager.services."windows-11" = {
   baseImage = null;                                    # No base image
   diskSizeGB = 80;                                    # 80GB blank disk
   installerIso = "/path/to/windows-11.iso";          # Mount installer
-  bootOrder = "cd";                                  # Boot from CD-ROM first
+  bootOrder = "dc";                                  # CD-ROM first, then disk
   memory = 4096;
   smp = 4;
   vncPort = 2;
@@ -133,10 +133,12 @@ VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` s
 
 ## Boot Order Options
 
-- `"cd"`: Boot from CD-ROM first, then disk (for installation)
-- `"dc"`: Boot from disk first, then CD-ROM (after installation)
-- `"c"`: Boot from CD-ROM only
-- `"d"`: Boot from disk only
+`bootOrder` is passed to QEMU as `-boot order=`, where `c` is the first disk and `d` the first CD-ROM:
+
+- `"cd"`: disk first, then CD-ROM (the default; a blank disk falls through to the installer)
+- `"dc"`: CD-ROM first, then disk
+- `"c"`: disk only
+- `"d"`: CD-ROM only
 
 ## Cloud-init File Types
 
@@ -148,10 +150,10 @@ VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` s
 
 ### For Windows/Other OS Installation:
 1. Set `baseImage = null` and provide `installerIso`
-2. Set `bootOrder = "cd"` to boot from ISO first
+2. Leave `bootOrder` at its default; the blank disk is not bootable, so the VM falls through to the ISO
 3. Install OS via VNC
-4. After installation, change `bootOrder = "dc"` and remove `installerIso`
-5. Rebuild to boot from disk
+4. After installation, remove `installerIso`
+5. Rebuild and restart the VM unit to boot from disk
 
 ### For Linux with Cloud-init:
 1. Use cloud images with `baseImage` OR blank disk with installer ISO
@@ -161,15 +163,15 @@ VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` s
 ## Management Commands
 
 ```bash
-# Start/stop VMs
-sudo systemctl start qemu-vm-name
-sudo systemctl stop qemu-vm-name
+# Each VM is a systemd unit named after the VM
+sudo systemctl start vm-name
+sudo systemctl stop vm-name
 
 # View console
 console-vm-name  # (automatically created alias)
 
 # View logs
-journalctl -u qemu-vm-name -f
+journalctl -u vm-name -f
 ```
 
 ## TODO: 
