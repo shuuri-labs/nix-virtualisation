@@ -202,7 +202,8 @@ The ISO is built in the Nix store, so it is rebuilt whenever these options chang
 ├── images/
 │   ├── base/                    # Cached base images
 │   │   └── ubuntu-22.04.qcow2
-│   └── ubuntu-server.qcow2      # VM disk images
+│   ├── ubuntu-server.qcow2      # VM disk images
+│   └── ubuntu-server-ovmf-vars.fd  # UEFI variables, for VMs with uefi = true
 ```
 
 ## Management Commands
@@ -224,6 +225,10 @@ journalctl -u ubuntu-server -f
 # Connect via VNC
 vncviewer localhost:5901  # Port = 5900 + vncPort
 ```
+
+### UEFI variables
+
+A VM with `uefi = true` keeps its firmware variables (boot entries, boot order) in `<imageDirectory>/<name>-ovmf-vars.fd`. The file is created from a blank template on first start and kept from then on. If a VM stops booting after a firmware update, stop it and delete the file; it is recreated blank on the next start.
 
 ### Shutdown
 

@@ -47,6 +47,7 @@ in {
       useBaseImage = v.baseImage != null;
       base = if useBaseImage then "${baseImageDirectory}/${v.baseImage}.qcow2" else null;
       format = "qcow2";
+      uefiVars = "${imageDirectory}/${name}-ovmf-vars.fd";
 
       # NoCloud seed: a volume labelled cidata holding the files below. built in
       # the store, so a changed config is a new iso on the next vm start
@@ -71,7 +72,7 @@ in {
         set -euo pipefail
 
         # 1) UEFI setup if requested and set vm image path
-        ${helpers.mkUefiPreStart name v.uefi}
+        ${helpers.mkUefiPreStart uefiVars v.uefi}
         vmImage='${imageDirectory}/${name}.qcow2'
 
         # 2) Handle disk creation based on what's specified
@@ -134,7 +135,7 @@ in {
           ${pkgs.qemu}/bin/qemu-system-x86_64 \
             ${helpers.prettyArgs (
               # pflash drives if UEFI
-              helpers.mkUefiArgs name v.uefi
+              helpers.mkUefiArgs uefiVars v.uefi
 
               # root disk: virtio vs SCSI
               ++ (if v.rootScsi then [

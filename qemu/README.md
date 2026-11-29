@@ -127,6 +127,7 @@ virtualisation.qemu.manager = {
 
 - **Base images**: `/var/lib/vm/images/base/` (e.g., `ubuntu-22.04.qcow2`) — set with `baseImageDirectory`
 - **VM disks**: `/var/lib/vm/images/` (e.g., `ubuntu-server.qcow2`) — set with `imageDirectory`
+- **UEFI variables**: `/var/lib/vm/images/` (e.g., `ubuntu-server-ovmf-vars.fd`), created once and kept
 - **Cloud-init ISOs**: built in the Nix store, nothing to manage on disk
 
 VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` set gets a full copy of the base image, grown to `diskSizeGB`; a VM with `baseImage = null` gets a blank disk of `diskSizeGB`. Existing disks are never recreated or shrunk.
