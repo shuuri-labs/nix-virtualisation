@@ -173,7 +173,7 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 | `rootScsi` | bool | `false` | Attach the root disk through virtio-scsi instead of virtio-blk |
 | `bootOrder` | string | `"cd"` | QEMU boot order letters: `c` disk, `d` CD-ROM |
 | `installerIso` | string/null | `null` | Path to installer ISO |
-| `hostBridges` | list | `[]` | Host bridges; the VM gets one virtio NIC per entry, in order |
+| `hostBridges` | list | `[]` | Host bridges; the VM gets one virtio NIC per entry, in order, each at a fixed PCI slot (see [PCI slots](#pci-slots)) |
 | `pciHosts` | list | `[]` | PCI devices to pass through (`{ address = "01:00.0"; }`) |
 | `usbHosts` | list | `[]` | USB devices to pass through (`{ vendorId; productId; }`) |
 | `extraArgs` | list | `[]` | Extra QEMU arguments, each without its leading dash |
@@ -241,6 +241,19 @@ Each running VM has a directory `/run/qemu-vm/<name>/` holding `console.sock` (s
 Because the unit carries the VM's name, do not give a VM the name of another systemd service on the host.
 
 VNC has no password and the module does not open its port in the firewall. Reach it from the host itself or through an SSH tunnel, or open the port yourself on a network you trust.
+
+### PCI slots
+
+Every PCI device the module adds sits at a fixed slot on the q35 root bus (`pcie.0`), so the guest sees the same hardware layout however the module builds the QEMU command line. Slots are numbered from `0x02`, in this order:
+
+1. virtio-scsi controller, if `rootScsi`
+2. USB EHCI controller
+3. one virtio NIC per `hostBridges` entry, in list order
+4. one device per `pciHosts` entry, in list order
+5. USB xHCI controller, if `usbHosts` is not empty
+6. virtio root disk, unless `rootScsi`
+
+Appending to `hostBridges` or `pciHosts` moves every device later in this list up one slot; a guest that names its interfaces by slot (for example `enp4s0`) sees those names change. A PCI device added through `extraArgs` should carry its own `bus=pcie.0,addr=` on a slot after the module's, or it can take a slot the module assigns and QEMU will not start.
 
 ## Applying Changes
 

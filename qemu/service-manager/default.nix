@@ -18,6 +18,11 @@ in {
   config = lib.mkIf (cfg.services != {}) {
     virtualisation.base.enable = true;
 
+    assertions = lib.mapAttrsToList (name: v: {
+      assertion = !v.enable || lib.all (slot: slot <= helpers.lastSlot) (lib.attrValues (helpers.pciSlots v));
+      message   = "virtualisation.qemu.manager.services.${name}: more pci devices than free slots (0x02-0x1e) on pcie.0";
+    }) cfg.services;
+
     # qemu attaches a vm to a host bridge through its bridge helper, which only
     # touches the bridges listed in /etc/qemu/bridge.conf
     security.wrappers.qemu-bridge-helper = {
@@ -50,6 +55,7 @@ in {
       base = if useBaseImage then "${baseImageDirectory}/${v.baseImage}.qcow2" else null;
       format = "qcow2";
       uefiVars = "${imageDirectory}/${name}-ovmf-vars.fd";
+      slots = helpers.pciSlots v;
 
       # NoCloud seed: a volume labelled cidata holding the files below. built in
       # the store, so a changed config is a new iso on the next vm start
@@ -141,18 +147,18 @@ in {
 
               # root disk: virtio vs SCSI
               ++ (if v.rootScsi then [
-                   "-device" "virtio-scsi-pci"
+                   "-device" "virtio-scsi-pci,${helpers.pinned slots.scsi}"
                    "-drive"  "file=${imageDirectory}/${name}.qcow2,if=none,id=drive0,format=qcow2"
                    "-device" "scsi-hd,drive=drive0"
                  ] else [
-                   "-drive" "file=${imageDirectory}/${name}.qcow2,if=virtio,format=qcow2"
+                   "-drive" "file=${imageDirectory}/${name}.qcow2,if=virtio,format=qcow2,addr=${helpers.slotAddr slots.disk}"
                  ])
 
               # core machine options
               ++ [
                    "-enable-kvm" "-machine" "q35" "-cpu" v.cpuType
                    "-m" (toString v.memory) "-smp" (toString v.smp)
-                   "-device" "usb-ehci" "-device" "usb-tablet"
+                   "-device" "usb-ehci,${helpers.pinned slots.ehci}" "-device" "usb-tablet"
                    "-display" "vnc=:${toString v.vncPort}"
                    "-serial" "unix:${consoleSocket name},server=on,wait=off"
                    "-qmp" "unix:${qmpSocket name},server=on,wait=off"
@@ -170,9 +176,9 @@ in {
                  ]
 
               # bridges, PCI & USB passthrough, extra args
-              ++ helpers.mkTapArgs            v.hostBridges cfg.hostName name v.smp
-              ++ helpers.mkPciPassthroughArgs v.pciHosts
-              ++ helpers.mkUsbPassthroughArgs v.usbHosts
+              ++ helpers.mkTapArgs            v.hostBridges cfg.hostName name v.smp slots
+              ++ helpers.mkPciPassthroughArgs v.pciHosts slots
+              ++ helpers.mkUsbPassthroughArgs v.usbHosts slots
               ++ helpers.mkExtraArgs          v.extraArgs
             )}
         '';
