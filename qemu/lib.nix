@@ -10,18 +10,17 @@ let
         type        = lib.types.nullOr (lib.types.either lib.types.str lib.types.package);
         default     = null;
         description = ''
-          Remote URL or local path to fetch the image from.
-          If local path, prefix with: file://
+          URL to fetch the image from (needs `sourceSha256`), or a package or
+          store path that already is the image.
         '';
       };
 
       sourceSha256 = lib.mkOption {
         type        = lib.types.nullOr lib.types.str;
         default     = null;
-        description = '' 
-          Required if `source` is a remote URL.  
-          If source is a local path, prefix with: file://
-          You can get the sha256 by running `nix-prefetch-url <url>`
+        description = ''
+          Hash of the download; required when `source` is a URL.
+          Get it with `nix-prefetch-url <url>`.
         '';
       };
 
@@ -52,40 +51,26 @@ let
     };
   };
 
-  portForward = lib.types.submodule {
-    options = {
-      hostPort = lib.mkOption { type = lib.types.ints.positive; };
-      vmPort   = lib.mkOption { type = lib.types.ints.positive; };
-    };
-  };
-
-  tap = lib.types.submodule {
-    options = {
-      name = lib.mkOption { type = lib.types.str; };
-      macAddress = lib.mkOption { type = lib.types.str; };
-    };
-  };
-
   cloudInit = lib.types.submodule {
     options = {
-      enable = lib.mkEnableOption "cloud-init configuration";
+      enable = lib.mkEnableOption "a cloud-init NoCloud seed ISO, attached as a CD-ROM. Its contents are world-readable in the Nix store";
       
       userData = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Cloud-init user-data content or path to file.";
+        description = "Contents of the user-data file.";
       };
       
       metaData = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Cloud-init meta-data content or path to file.";
+        description = "Contents of the meta-data file. Defaults to an instance-id and local-hostname equal to the VM name.";
       };
       
       networkConfig = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "Cloud-init network-config content or path to file.";
+        description = "Contents of the network-config file.";
       };
     };
   };
@@ -105,13 +90,22 @@ let
       memory       = lib.mkOption { type = lib.types.ints.positive; default = 512; };
       smp          = lib.mkOption { type = lib.types.ints.positive; default = 2; };
       hostBridges  = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
-      portForwards = lib.mkOption { type = lib.types.listOf portForward; default = []; };
       pciHosts     = lib.mkOption { type = lib.types.listOf pciHost; default = []; };
       usbHosts     = lib.mkOption { type = lib.types.listOf usbHost; default = []; };
       vncPort      = lib.mkOption { type = lib.types.ints.between 0 99; };
       extraArgs    = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
-      restart      = lib.mkOption { type = lib.types.str; default = "always"; };
+      restart      = lib.mkOption {
+        type = lib.types.enum [ "no" "on-success" "on-failure" "on-abnormal" "on-watchdog" "on-abort" "always" ];
+        default = "always";
+        description = "systemd Restart= policy of the VM unit.";
+      };
       
+      stopTimeout  = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 90;
+        description = "Seconds the guest gets to shut down after its power button is pressed when the VM unit stops. After that QEMU is told to quit.";
+      };
+
       # Disk configuration
       diskSizeGB   = lib.mkOption { 
         type = lib.types.ints.positive; 
@@ -129,7 +123,7 @@ let
       bootOrder = lib.mkOption {
         type = lib.types.str;
         default = "cd";
-        description = "Boot order: 'cd' for CD-ROM first, 'dc' for disk first.";
+        description = "QEMU -boot order letters: 'c' is the first disk, 'd' the first CD-ROM. 'cd' tries the disk first, 'dc' the CD-ROM first.";
       };
       
       # Cloud-init support  
@@ -142,6 +136,6 @@ let
 in
 {
   types = {
-    inherit image usbHost pciHost portForward tap cloudInit service;
+    inherit image usbHost pciHost cloudInit service;
   };
 } 

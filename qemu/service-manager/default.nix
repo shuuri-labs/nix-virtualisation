@@ -6,23 +6,37 @@ let
   baseImageDirectory = cfg.baseImageDirectory;
   helpers            = import ./helpers.nix { inherit lib pkgs; };
 
+  # per-vm runtime directory, created by systemd and removed when the unit stops
+  runtimeDirectory = name: "qemu-vm/${name}";
+  consoleSocket    = name: "/run/${runtimeDirectory name}/console.sock";
+  qmpSocket        = name: "/run/${runtimeDirectory name}/qmp.sock";
+
   hostBridgeNames = lib.unique (lib.flatten (lib.mapAttrsToList (_: v: v.hostBridges) cfg.services));
-  vncPorts        = map (n: 5900 + n) (lib.collect lib.isInt (lib.mapAttrsToList (_: v: v.vncPort) cfg.services));
   pciAddresses    = lib.unique (lib.flatten (lib.mapAttrsToList (_: v:
                      lib.map (h: h.address) v.pciHosts) cfg.services));
 in {
   config = lib.mkIf (cfg.services != {}) {
-    virtualisation.libvirtd.allowedBridges =  hostBridgeNames;
+    virtualisation.base.enable = true;
 
+    # qemu attaches a vm to a host bridge through its bridge helper, which only
+    # touches the bridges listed in /etc/qemu/bridge.conf
+    security.wrappers.qemu-bridge-helper = {
+      setuid = true;
+      owner  = "root";
+      group  = "root";
+      source = "${pkgs.qemu}/libexec/qemu-bridge-helper";
+    };
+    environment.etc."qemu/bridge.conf".text = lib.concatMapStringsSep "\n" (br: "allow ${br}") hostBridgeNames;
+
+    # the firewall reruns these on every reload without flushing FORWARD, so
+    # each rule is only added when it is not there yet
     networking.firewall.extraCommands = lib.mkAfter ''
       ${lib.concatStringsSep "\n"
         (map (br: ''
-          iptables -A FORWARD -i ${br} -j ACCEPT
-          iptables -A FORWARD -o ${br} -j ACCEPT
+          iptables -C FORWARD -i ${br} -j ACCEPT 2>/dev/null || iptables -A FORWARD -i ${br} -j ACCEPT
+          iptables -C FORWARD -o ${br} -j ACCEPT 2>/dev/null || iptables -A FORWARD -o ${br} -j ACCEPT
         '') hostBridgeNames)}
-    ''; # add firewall rule to block traffic from VMs to non-router mac addresses (TODO)
-
-    networking.firewall.allowedTCPPorts = vncPorts;
+    '';
 
     # ensure VM disk dir exists
     systemd.tmpfiles.rules = [ "d ${imageDirectory} 0755 root root - -" ];
@@ -35,13 +49,32 @@ in {
       useBaseImage = v.baseImage != null;
       base = if useBaseImage then "${baseImageDirectory}/${v.baseImage}.qcow2" else null;
       format = "qcow2";
+      uefiVars = "${imageDirectory}/${name}-ovmf-vars.fd";
+
+      # NoCloud seed: a volume labelled cidata holding the files below. built in
+      # the store, so a changed config is a new iso on the next vm start
+      cloudInitFiles = lib.filterAttrs (_: text: text != null) {
+        "user-data"      = v.cloudInit.userData;
+        "meta-data"      = if v.cloudInit.metaData != null then v.cloudInit.metaData else ''
+          instance-id: ${name}
+          local-hostname: ${name}
+        '';
+        "network-config" = v.cloudInit.networkConfig;
+      };
+      cloudInitIso = pkgs.runCommand "${name}-cloud-init.iso" { nativeBuildInputs = [ pkgs.cdrkit ]; } ''
+        mkdir cidata
+        ${lib.concatStrings (lib.mapAttrsToList (file: text: ''
+          cp ${pkgs.writeText file text} cidata/${file}
+        '') cloudInitFiles)}
+        genisoimage -output $out -volid cidata -joliet -rock cidata
+      '';
 
       preScript = ''
         #!/usr/bin/env bash
         set -euo pipefail
 
         # 1) UEFI setup if requested and set vm image path
-        ${helpers.mkUefiPreStart name v.uefi}
+        ${helpers.mkUefiPreStart uefiVars v.uefi}
         vmImage='${imageDirectory}/${name}.qcow2'
 
         # 2) Handle disk creation based on what's specified
@@ -69,34 +102,18 @@ in {
         else
           echo "VM image ${name} already exists, skipping creation"
         fi
+      '';
 
-        ${lib.optionalString v.cloudInit.enable ''
-          # 3) Generate cloud-init ISO if enabled
-          cloudInitIso='${imageDirectory}/${name}-cloud-init.iso'
-          cloudInitDir=$(mktemp -d)
-          trap "rm -rf $cloudInitDir" EXIT
-          
-          ${lib.optionalString (v.cloudInit.userData != null) ''
-            echo '${v.cloudInit.userData}' > "$cloudInitDir/user-data"
-          ''}
-          ${lib.optionalString (v.cloudInit.metaData != null) ''
-            echo '${v.cloudInit.metaData}' > "$cloudInitDir/meta-data"
-          ''}
-          ${lib.optionalString (v.cloudInit.networkConfig != null) ''
-            echo '${v.cloudInit.networkConfig}' > "$cloudInitDir/network-config"
-          ''}
-          
-          # Create cloud-init ISO if it doesn't exist or if config changed
-          if [ ! -f "$cloudInitIso" ]; then
-            echo "Creating cloud-init ISO for VM ${name}..."
-            ${pkgs.cdrkit}/bin/genisoimage \
-              -output "$cloudInitIso" \
-              -volid cidata \
-              -joliet \
-              -rock \
-              "$cloudInitDir"
-          fi
-        ''}
+      # press the guest's power button over qmp and give it stopTimeout seconds to
+      # shut down. whatever is still running afterwards gets systemd's KillSignal.
+      # a qemu started without a qmp socket goes straight to KillSignal.
+      stopScript = ''
+        [ -n "''${MAINPID:-}" ] || exit 0
+        [ -S '${qmpSocket name}' ] || exit 0
+
+        { printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"system_powerdown"}'; sleep 1; } \
+          | socat - 'UNIX-CONNECT:${qmpSocket name}' || true
+        timeout ${toString v.stopTimeout} tail --pid="$MAINPID" -f /dev/null || true
       '';
     in {
       description       = "QEMU VM: ${name}";
@@ -105,7 +122,7 @@ in {
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
       requires          = lib.optionals (v.pciHosts != []) [ "vfio-pci-bind.service" ]
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
-      path              = [ pkgs.qemu pkgs.socat pkgs.cdrkit ];
+      path              = [ pkgs.qemu pkgs.socat ];
       # never bounce a running vm on nixos-rebuild switch; unit changes (new qemu,
       # image, settings) take effect on the next manual restart or host reboot
       restartIfChanged  = false;
@@ -114,12 +131,13 @@ in {
         Type           = "simple";
         Restart        = v.restart;
         ReadWritePaths = [ imageDirectory ];
+        RuntimeDirectory = runtimeDirectory name;
         ExecStartPre   = pkgs.writeShellScript "qemu-${name}-pre.sh" preScript;
         ExecStart      = ''
           ${pkgs.qemu}/bin/qemu-system-x86_64 \
             ${helpers.prettyArgs (
               # pflash drives if UEFI
-              helpers.mkUefiArgs name v.uefi
+              helpers.mkUefiArgs uefiVars v.uefi
 
               # root disk: virtio vs SCSI
               ++ (if v.rootScsi then [
@@ -136,7 +154,8 @@ in {
                    "-m" (toString v.memory) "-smp" (toString v.smp)
                    "-device" "usb-ehci" "-device" "usb-tablet"
                    "-display" "vnc=:${toString v.vncPort}"
-                   "-serial" "unix:/tmp/${name}-console.sock,server,nowait"
+                   "-serial" "unix:${consoleSocket name},server=on,wait=off"
+                   "-qmp" "unix:${qmpSocket name},server=on,wait=off"
                    "-boot" "order=${v.bootOrder}"
                  ]
               
@@ -147,22 +166,21 @@ in {
               
               # cloud-init ISO mounting
               ++ lib.optionals v.cloudInit.enable [
-                   "-drive" "file=${imageDirectory}/${name}-cloud-init.iso,if=ide,index=1,media=cdrom,readonly=on"
+                   "-drive" "file=${cloudInitIso},if=ide,index=1,media=cdrom,readonly=on"
                  ]
 
               # bridges, PCI & USB passthrough, extra args
               ++ helpers.mkTapArgs            v.hostBridges cfg.hostName name v.smp
-              # ++ helpers.mkUserNetArgs        name v.portForwards
               ++ helpers.mkPciPassthroughArgs v.pciHosts
               ++ helpers.mkUsbPassthroughArgs v.usbHosts
               ++ helpers.mkExtraArgs          v.extraArgs
             )}
         '';
-        # Critical systemd settings for graceful shutdown
-        ExecStop   = "${pkgs.coreutils}/bin/kill -s SIGRTMIN+3 $MAINPID";
-        KillSignal = "SIGRTMIN+3";
-        TimeoutStopSec = "10min";
-        KillMode   = "mixed";
+        ExecStop       = pkgs.writeShellScript "qemu-${name}-stop.sh" stopScript;
+        # qemu quits cleanly on SIGTERM, without involving the guest
+        KillSignal     = "SIGTERM";
+        TimeoutStopSec = v.stopTimeout + 30;
+        KillMode       = "mixed";
       };
     }
     )) cfg.services
@@ -172,6 +190,9 @@ in {
         description = "Bind specific PCI devices to VFIO";
         wantedBy = [ "multi-user.target" ];
         before = [ "multi-user.target" ];
+        # a restart stops every vm that requires this unit; a changed device list
+        # applies on the next reboot or manual restart
+        restartIfChanged = false;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
@@ -200,7 +221,7 @@ in {
     # console aliases
     environment.shellAliases = lib.mapAttrs' (n: _: {
       name  = "console-${n}";
-      value = "sudo socat UNIX-CONNECT:/tmp/${n}-console.sock stdio";
+      value = "sudo socat UNIX-CONNECT:${consoleSocket n} stdio";
     }) cfg.services;
   };
 }

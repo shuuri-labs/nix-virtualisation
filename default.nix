@@ -12,8 +12,8 @@ in
   ];
 
   config = {
-    virtualisation.base.enable = cfg.bareMetal.enable || cfg.intel.enable;
-    virtualisation.bareMetal.enable = cfg.intel.enable;
+    virtualisation.base.enable = lib.mkDefault (cfg.bareMetal.enable || cfg.intel.enable);
+    virtualisation.bareMetal.enable = lib.mkDefault cfg.intel.enable;
   };
 }
 

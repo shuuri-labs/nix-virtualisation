@@ -24,19 +24,6 @@ rec {
   mkPciPassthroughArgs = hosts:
     builtins.concatLists (builtins.map (h: [ "-device" "vfio-pci,host=${h.address}" ]) hosts);
 
-  # mkUserNetArgs = vmName: portForwards:
-  #   if builtins.length portForwards > 0 then
-  #     let
-  #       hostfwdList = builtins.map (portForward: 
-  #         "tcp::${builtins.toString portForward.hostPort}-:${builtins.toString portForward.vmPort}"
-  #       ) portForwards;
-  #       hostfwdStr = builtins.concatStringsSep ",hostfwd=" hostfwdList;
-  #     in [
-  #       "-netdev" "user,id=${vmName}-user,hostfwd=${hostfwdStr}"
-  #       "-device" "virtio-net-pci,netdev=${vmName}-user"
-  #     ]
-  #   else [];
-
   mkUsbPassthroughArgs = hosts:
     if builtins.length hosts > 0 then
       [ "-usb" "-device" "qemu-xhci,id=xhci" ] ++
@@ -45,19 +32,22 @@ rec {
 
   mkExtraArgs = extra: builtins.concatLists (builtins.map (a: [ "-${a}" ]) extra);
 
-  mkUefiArgs = name: enable: let
+  mkUefiArgs = varsFile: enable: let
     code     = "${pkgs.OVMFFull.fd}/FV/OVMF_CODE.fd";
-    varsFile = "/var/lib/libvirt/images/${name}-ovmf-vars.fd";
   in
     builtins.concatLists [
       (if enable then [ "-drive" "if=pflash,format=raw,readonly=on,file=${code}" ] else [])
       (if enable then [ "-drive" "if=pflash,format=raw,file=${varsFile}" ] else [])
     ];
 
-  mkUefiPreStart = name: enable: 
+  # the vars file is the vm's firmware nvram: seeded from the blank template
+  # once, then kept
+  mkUefiPreStart = varsFile: enable:
     if enable then ''
-      ${pkgs.coreutils}/bin/install -m0644 -o root -D \
-        ${pkgs.OVMFFull.fd}/FV/OVMF_VARS.fd /var/lib/libvirt/images/${name}-ovmf-vars.fd
+      if [ ! -f '${varsFile}' ]; then
+        ${pkgs.coreutils}/bin/install -m0644 -o root -D \
+          ${pkgs.OVMFFull.fd}/FV/OVMF_VARS.fd '${varsFile}'
+      fi
     '' else "";
 
   prettyArgs = args: builtins.concatStringsSep " \\\n  " args;

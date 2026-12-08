@@ -12,9 +12,6 @@ in
     boot = {
       kernelParams = [ "intel_iommu=on" ];
       initrd.kernelModules = [ "kvm_intel" ];
-      extraModprobeConfig = ''
-        options kvm_intel nested=1 
-      '';
     };
 
     hardware.cpu.intel.updateMicrocode = true;

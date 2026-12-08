@@ -10,8 +10,9 @@ A declarative NixOS module for managing QEMU virtual machines. Define your entir
 - **Cloud-init Integration** - Automatic Linux VM provisioning with user-data, metadata, and network configuration
 - **Hardware Passthrough** - PCI device passthrough with automatic VFIO binding and USB device passthrough
 - **Network Management** - Host bridge support, automatic TAP interface creation, and MAC address generation
+- **No libvirt** - Each VM is a plain QEMU process in a systemd unit
 - **UEFI Support** - OVMF firmware for Windows and modern OS installations
-- **VNC Access** - Automatic VNC configuration for VM console access
+- **VNC and Serial Console** - Every VM gets a VNC display and a serial console socket
 
 ## Installation
 
@@ -40,15 +41,18 @@ Add the flake to your NixOS configuration:
 
 ### Enable Base Virtualization
 
+Pick the highest level you need; each one turns on the ones above it.
+
 ```nix
 {
+  # QEMU and the kernel modules it needs; turned on automatically once a VM is defined
   virtualisation.base.enable = true;
 
-  # For Intel CPUs (optional, enables KVM optimizations)
-  virtualisation.intel.enable = true;
-
-  # For hardware passthrough (optional)
+  # base + IOMMU/VFIO for hardware passthrough
   virtualisation.bareMetal.enable = true;
+
+  # bareMetal + Intel-specific KVM and IOMMU settings
+  virtualisation.intel.enable = true;
 }
 ```
 
@@ -98,7 +102,7 @@ virtualisation.qemu.manager.services."windows-11" = {
   baseImage = null;                        # No base image (blank disk)
   diskSizeGB = 80;
   installerIso = "/path/to/windows-11.iso";
-  bootOrder = "cd";                        # Boot from CD-ROM first
+  bootOrder = "dc";                        # CD-ROM first, then disk
   memory = 8192;
   smp = 4;
   vncPort = 2;
@@ -118,14 +122,15 @@ virtualisation.qemu.manager.services."gaming-vm" = {
   uefi = true;
 
   # PCI passthrough (e.g., GPU)
-  pciHost = [
-    { address = "0000:01:00.0"; }  # GPU
-    { address = "0000:01:00.1"; }  # GPU Audio
+  # addresses as `lspci` prints them, without the 0000: domain
+  pciHosts = [
+    { address = "01:00.0"; }  # GPU
+    { address = "01:00.1"; }  # GPU Audio
   ];
 
   # USB passthrough
-  usbHost = [
-    { vendorId = "046d"; productId = "c52b"; }  # Logitech receiver
+  usbHosts = [
+    { vendorId = "0x046d"; productId = "0xc52b"; }  # Logitech receiver
   ];
 };
 ```
@@ -136,21 +141,22 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `virtualisation.base.enable` | bool | `false` | Enable base virtualization (libvirtd, QEMU packages) |
+| `virtualisation.base.enable` | bool | on when a VM is defined, or `bareMetal` or `intel` is on | QEMU packages and kernel modules |
+| `virtualisation.bareMetal.enable` | bool | on when `intel` is | Enable IOMMU/VFIO for device passthrough |
 | `virtualisation.intel.enable` | bool | `false` | Enable Intel-specific KVM features |
-| `virtualisation.bareMetal.enable` | bool | `false` | Enable IOMMU/VFIO for device passthrough |
-| `virtualisation.qemu.manager.imageDirectory` | path | `/var/lib/vm/images` | Directory for VM disk images |
-| `virtualisation.qemu.manager.baseImageDirectory` | path | `/var/lib/vm/images/base` | Directory for cached base images |
+| `virtualisation.qemu.manager.imageDirectory` | string | `/var/lib/vm/images` | Directory for VM disk images |
+| `virtualisation.qemu.manager.baseImageDirectory` | string | `/var/lib/vm/images/base` | Directory for cached base images |
+| `virtualisation.qemu.manager.hostName` | string | `networking.hostName` | Seed for the generated MAC addresses |
 
 ### Image Options
 
 | Option | Type | Description |
 |--------|------|-------------|
 | `enable` | bool | Enable this base image |
-| `source` | string | URL to download the image from |
-| `sourceSha256` | string | SHA256 hash for verification |
-| `sourceFormat` | enum | Source format: `raw`, `vmdk`, `vdi`, `vhdx`, `qcow`, `qcow2` |
-| `compression` | enum | Compression type: `none`, `zip`, `gz`, `bz2`, `xz` |
+| `source` | string/package | URL to download the image from, or a package that already is the image |
+| `sourceSha256` | string/null | Hash of the download; required when `source` is a URL |
+| `sourceFormat` | enum | Source format: `raw` (default), `vmdk`, `vdi`, `vhdx`, `qcow`, `qcow2` |
+| `compressedFormat` | enum/null | Archive type, if any: `zip`, `gz`, `bz2`, `xz` |
 
 ### Service (VM) Options
 
@@ -159,25 +165,35 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 | `enable` | bool | `false` | Enable this VM |
 | `baseImage` | string/null | `null` | Name of base image to use (null for blank disk) |
 | `diskSizeGB` | int | `20` | Disk size in GB (blank disks created at this size; base-image copies grown to it, never shrunk) |
-| `memory` | int | `1024` | RAM in MB |
-| `smp` | int | `1` | Number of CPU cores |
-| `vncPort` | int | `0` | VNC display number (access via `5900 + vncPort`) |
+| `memory` | int | `512` | RAM in MB |
+| `smp` | int | `2` | Number of CPU cores |
+| `cpuType` | string | `"host"` | QEMU `-cpu` model |
+| `vncPort` | int | required | VNC display number, unique per host (TCP port `5900 + vncPort`) |
 | `uefi` | bool | `false` | Enable UEFI boot |
-| `bootOrder` | string | `"dc"` | Boot order (`cd`, `dc`, `c`, `d`) |
-| `installerIso` | path/null | `null` | Path to installer ISO |
-| `hostBridges` | list | `[]` | Host bridges for networking |
-| `pciHost` | list | `[]` | PCI devices to passthrough |
-| `usbHost` | list | `[]` | USB devices to passthrough |
+| `rootScsi` | bool | `false` | Attach the root disk through virtio-scsi instead of virtio-blk |
+| `bootOrder` | string | `"cd"` | QEMU boot order letters: `c` disk, `d` CD-ROM |
+| `installerIso` | string/null | `null` | Path to installer ISO |
+| `hostBridges` | list | `[]` | Host bridges; the VM gets one virtio NIC per entry, in order |
+| `pciHosts` | list | `[]` | PCI devices to pass through (`{ address = "01:00.0"; }`) |
+| `usbHosts` | list | `[]` | USB devices to pass through (`{ vendorId; productId; }`) |
+| `extraArgs` | list | `[]` | Extra QEMU arguments, each without its leading dash |
+| `restart` | enum | `"always"` | systemd `Restart=` policy of the VM unit |
+| `stopTimeout` | int | `90` | Seconds the guest gets to shut down when the unit stops |
 | `cloudInit` | submodule | - | Cloud-init configuration |
 
 ### Cloud-init Options
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `enable` | bool | Enable cloud-init ISO generation |
-| `userData` | string | Cloud-config user data |
-| `metaData` | string | Instance metadata |
-| `networkConfig` | string | Network configuration (Netplan v2 format) |
+| `enable` | bool | Build a NoCloud seed ISO and attach it as a CD-ROM |
+| `userData` | string/null | Contents of `user-data` |
+| `metaData` | string/null | Contents of `meta-data`; defaults to `instance-id` and `local-hostname` set to the VM name |
+| `networkConfig` | string/null | Contents of `network-config` (Netplan v2 format) |
+
+The ISO is built in the Nix store, so it is rebuilt whenever these options change and attached on the next VM start. Two consequences:
+
+- The store is world-readable: do not put secrets in these options.
+- cloud-init applies user-data once per `instance-id`. To make an already-provisioned guest apply a changed config, change `instance-id` in `metaData` as well.
 
 ## Directory Structure
 
@@ -187,28 +203,48 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 │   ├── base/                    # Cached base images
 │   │   └── ubuntu-22.04.qcow2
 │   ├── ubuntu-server.qcow2      # VM disk images
-│   └── ubuntu-server-cloud-init.iso
+│   └── ubuntu-server-ovmf-vars.fd  # UEFI variables, for VMs with uefi = true
 ```
 
 ## Management Commands
 
 ```bash
-# Start/stop VMs
-sudo systemctl start qemu-ubuntu-server
-sudo systemctl stop qemu-ubuntu-server
+# Each VM is a systemd unit named after the VM
+sudo systemctl start ubuntu-server
+sudo systemctl stop ubuntu-server
 
 # View VM status
-sudo systemctl status qemu-ubuntu-server
+sudo systemctl status ubuntu-server
 
 # Access VM console (via serial)
 console-ubuntu-server    # Auto-generated alias
 
 # View VM logs
-journalctl -u qemu-ubuntu-server -f
+journalctl -u ubuntu-server -f
 
 # Connect via VNC
 vncviewer localhost:5901  # Port = 5900 + vncPort
 ```
+
+### UEFI variables
+
+A VM with `uefi = true` keeps its firmware variables (boot entries, boot order) in `<imageDirectory>/<name>-ovmf-vars.fd`. The file is created from a blank template on first start and kept from then on. If a VM stops booting after a firmware update, stop it and delete the file; it is recreated blank on the next start.
+
+### Shutdown
+
+Stopping a VM unit (including at host shutdown) presses the guest's ACPI power button through QEMU's QMP socket and waits up to `stopTimeout` seconds for the guest to power off. A guest that is still running after that is cut off: QEMU is told to quit. A clean shutdown therefore needs a guest that reacts to the power button.
+
+### Sockets
+
+Each running VM has a directory `/run/qemu-vm/<name>/` holding `console.sock` (serial console, what the `console-<name>` alias connects to) and `qmp.sock` (QEMU machine protocol).
+
+Because the unit carries the VM's name, do not give a VM the name of another systemd service on the host.
+
+VNC has no password and the module does not open its port in the firewall. Reach it from the host itself or through an SSH tunnel, or open the port yourself on a network you trust.
+
+## Applying Changes
+
+`nixos-rebuild switch` never restarts a running VM, nor the helper units a VM depends on (`vfio-pci-bind`, `prepare-qemu-image-<name>`). Changed VM settings, including the list of passed-through PCI devices, take effect the next time the VM unit is restarted by hand or the host reboots.
 
 ## Module Structure
 
@@ -234,14 +270,15 @@ The module exports type definitions for external use:
 
 ```nix
 {
-  inputs.nix-virtualisation.url = "github:your-username/nix-virtualisation";
+  inputs.nix-virtualisation.url = "github:shuuri-labs/nix-virtualisation/version-2";
 }
 
 # Access types via:
-# nix-virtualisation.lib.image
-# nix-virtualisation.lib.service
-# nix-virtualisation.lib.cloudInit
-# etc.
+# nix-virtualisation.lib.types.image
+# nix-virtualisation.lib.types.service
+# nix-virtualisation.lib.types.cloudInit
+# nix-virtualisation.lib.types.pciHost
+# nix-virtualisation.lib.types.usbHost
 ```
 
 ## Requirements

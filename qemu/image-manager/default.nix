@@ -13,7 +13,8 @@ let
     in {
       description = "Prepare QEMU image: ${name}";
       wantedBy = [ "multi-user.target" ];
-      before = [ "qemu-${name}.service" ];
+      # a restart stops every vm that requires this unit
+      restartIfChanged = false;
       
       serviceConfig = {
         Type = "oneshot";
@@ -82,25 +83,22 @@ let
   # Build enabled images as systemd services
   imageServices = lib.mapAttrs' (name: img: 
     lib.nameValuePair "prepare-qemu-image-${name}" (makeImageService name img)
-  ) (lib.filterAttrs (_: img: img.enable or false) images);
+  ) enabledImages;
 
-  # Generate image metadata for /etc/qemu-images.json
-  enabledImages = lib.filterAttrs (_: img: img.enable or false) images;
-  imageMetadata = lib.mapAttrs (name: _: {
-    path = "${baseImageDirectory}/${name}.qcow2";
-    format = "qcow2";
-  }) enabledImages;
+  enabledImages = lib.filterAttrs (_: img: img.enable) images;
 in 
 {
   config = lib.mkIf (enabledImages != {}) {
+    assertions = lib.mapAttrsToList (name: img: {
+      assertion = !(lib.isString img.source) || img.sourceSha256 != null;
+      message = "virtualisation.qemu.manager.images.${name}: a URL source needs sourceSha256";
+    }) enabledImages;
+
     # Create the image directory
     systemd.tmpfiles.rules = [ "d ${baseImageDirectory} 0755 root root - -" ];
 
     # Add systemd services for image preparation
     systemd.services = imageServices;
-
-    # Emit /etc/qemu-images.json
-    environment.etc."qemu-images.json".text = builtins.toJSON imageMetadata;
   };
 }
 
