@@ -132,6 +132,10 @@ virtualisation.qemu.manager = {
 
 VM disks are standalone copies (no qcow2 backing files). A VM with `baseImage` set gets a full copy of the base image, grown to `diskSizeGB`; a VM with `baseImage = null` gets a blank disk of `diskSizeGB`. Existing disks are never recreated or shrunk.
 
+## PCI Slots
+
+Each PCI device the module adds (disk or SCSI controller, USB controllers, NICs, passed-through devices) is pinned to a fixed slot, numbered from `0x02` in a set order; see "PCI slots" in the top-level README. Give a PCI device in `extraArgs` its own `bus=pcie.0,addr=` after those slots.
+
 ## Boot Order Options
 
 `bootOrder` is passed to QEMU as `-boot order=`, where `c` is the first disk and `d` the first CD-ROM:
