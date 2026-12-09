@@ -32,6 +32,16 @@ in {
       }
     ];
 
+    # no vm unit uses the bridge helper; it stays installed so that switching
+    # back to an older generation finds what that generation's vm units need
+    security.wrappers.qemu-bridge-helper = {
+      setuid = true;
+      owner  = "root";
+      group  = "root";
+      source = "${pkgs.qemu}/libexec/qemu-bridge-helper";
+    };
+    environment.etc."qemu/bridge.conf".text = lib.concatMapStringsSep "\n" (br: "allow ${br}") hostBridgeNames;
+
     # the firewall reruns these on every reload without flushing FORWARD, so
     # each rule is only added when it is not there yet
     networking.firewall.extraCommands = lib.mkAfter ''
