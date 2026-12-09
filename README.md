@@ -173,7 +173,7 @@ virtualisation.qemu.manager.services."gaming-vm" = {
 | `rootScsi` | bool | `false` | Attach the root disk through virtio-scsi instead of virtio-blk |
 | `bootOrder` | string | `"cd"` | QEMU boot order letters: `c` disk, `d` CD-ROM |
 | `installerIso` | string/null | `null` | Path to installer ISO |
-| `hostBridges` | list | `[]` | Host bridges; the VM gets one virtio NIC per entry, in order, each at a fixed PCI slot (see [PCI slots](#pci-slots)) |
+| `hostBridges` | list | `[]` | Host bridges; the VM gets one virtio NIC per entry, in order, each at a fixed PCI slot (see [PCI slots](#pci-slots)) with one queue per vCPU (see [Networking](#networking)) |
 | `pciHosts` | list | `[]` | PCI devices to pass through (`{ address = "01:00.0"; }`) |
 | `usbHosts` | list | `[]` | USB devices to pass through (`{ vendorId; productId; }`) |
 | `extraArgs` | list | `[]` | Extra QEMU arguments, each without its leading dash |
@@ -241,6 +241,14 @@ Each running VM has a directory `/run/qemu-vm/<name>/` holding `console.sock` (s
 Because the unit carries the VM's name, do not give a VM the name of another systemd service on the host.
 
 VNC has no password and the module does not open its port in the firewall. Reach it from the host itself or through an SSH tunnel, or open the port yourself on a network you trust.
+
+### Networking
+
+Each `hostBridges` entry gives the VM a virtio NIC backed by a host tap device named after the VM: its first 12 characters, a dash and the NIC's index (`ubuntu-serve-0`). The unit creates the tap, attaches it to the bridge with the bridge's MTU and brings it up before QEMU starts, and deletes it after QEMU stops. Evaluation fails if two taps would get the same name or a tap would take a bridge's name.
+
+The tap has one queue per vCPU (`smp`), served by vhost-net, and the NIC offers the guest as many queue pairs, so the guest can spread network processing over all its vCPUs. A Linux guest uses them all without configuration; check with `ls /sys/class/net/<nic>/queues/` in the guest. A single connection still stays on one queue: the spread shows with several at once.
+
+The module opens the host firewall's `FORWARD` chain for traffic in and out of every bridge a VM uses.
 
 ### PCI slots
 
