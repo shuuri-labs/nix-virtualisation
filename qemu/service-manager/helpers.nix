@@ -36,11 +36,32 @@ rec {
   slotAddr = slot: "0x${lib.toLower (lib.toHexString slot)}";
   pinned   = slot: "bus=pcie.0,addr=${slotAddr slot}";
 
+  # host side of a vm's nic; linux names are at most 15 characters
+  tapName = vmName: idx: "${lib.substring 0 12 vmName}-${builtins.toString idx}";
+
+  # one queue per vcpu; virtio-net needs a vector per queue in each direction,
+  # one for config changes and one for the control queue
   mkTapArgs = hostBridges: hostName: vmName: smp: slots:
     builtins.concatLists (builtins.genList (idx: [
-      "-netdev" "tap,id=${vmName}-net${builtins.toString idx},br=${builtins.elemAt hostBridges idx},helper=/run/wrappers/bin/qemu-bridge-helper,vhost=on"
-      "-device" "virtio-net-pci,netdev=${vmName}-net${builtins.toString idx},mac=${genMac hostName vmName idx},mq=on,vectors=${builtins.toString (smp*2)},tx=bh,${pinned slots."nic${builtins.toString idx}"}"
+      "-netdev" "tap,id=${vmName}-net${builtins.toString idx},ifname=${tapName vmName idx},script=no,downscript=no,vhost=on,queues=${builtins.toString smp}"
+      "-device" "virtio-net-pci,netdev=${vmName}-net${builtins.toString idx},mac=${genMac hostName vmName idx},mq=on,vectors=${builtins.toString (smp*2+2)},tx=bh,${pinned slots."nic${builtins.toString idx}"}"
     ]) (builtins.length hostBridges));
+
+  # the taps exist before qemu starts and qemu opens each one once per queue.
+  # qemu asks for a multi-queue tap only when it opens more than one queue, and
+  # the kernel refuses an open whose multi-queue flag differs from the tap's
+  mkTapUp = hostBridges: vmName: smp:
+    lib.concatStrings (lib.imap0 (idx: br: let tap = tapName vmName idx; in ''
+      for _ in $(seq 30); do [ -e /sys/class/net/${br} ] && break; sleep 1; done
+      ip link del '${tap}' 2>/dev/null || true
+      ip tuntap add dev '${tap}' mode tap vnet_hdr${lib.optionalString (smp > 1) " multi_queue"}
+      ip link set '${tap}' mtu "$(cat /sys/class/net/${br}/mtu)" master '${br}' up
+    '') hostBridges);
+
+  mkTapDown = hostBridges: vmName:
+    lib.concatStrings (lib.imap0 (idx: _: ''
+      ip link del '${tapName vmName idx}' 2>/dev/null || true
+    '') hostBridges);
 
   mkPciPassthroughArgs = hosts: slots:
     builtins.concatLists (lib.imap0 (idx: h: [ "-device" "vfio-pci,host=${h.address},${pinned slots."pci${builtins.toString idx}"}" ]) hosts);

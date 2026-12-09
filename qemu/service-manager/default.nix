@@ -11,6 +11,10 @@ let
   consoleSocket    = name: "/run/${runtimeDirectory name}/console.sock";
   qmpSocket        = name: "/run/${runtimeDirectory name}/qmp.sock";
 
+  enabledServices = lib.filterAttrs (_: v: v.enable) cfg.services;
+  tapNames        = lib.concatLists (lib.mapAttrsToList (name: v:
+                     lib.imap0 (idx: _: helpers.tapName name idx) v.hostBridges) enabledServices);
+
   hostBridgeNames = lib.unique (lib.flatten (lib.mapAttrsToList (_: v: v.hostBridges) cfg.services));
   pciAddresses    = lib.unique (lib.flatten (lib.mapAttrsToList (_: v:
                      lib.map (h: h.address) v.pciHosts) cfg.services));
@@ -21,10 +25,15 @@ in {
     assertions = lib.mapAttrsToList (name: v: {
       assertion = !v.enable || lib.all (slot: slot <= helpers.lastSlot) (lib.attrValues (helpers.pciSlots v));
       message   = "virtualisation.qemu.manager.services.${name}: more pci devices than free slots (0x02-0x1e) on pcie.0";
-    }) cfg.services;
+    }) cfg.services ++ [
+      {
+        assertion = lib.unique tapNames == tapNames && lib.all (t: !(builtins.elem t hostBridgeNames) && builtins.stringLength t <= 15) tapNames;
+        message   = "virtualisation.qemu.manager: tap names (first 12 characters of the vm name, a dash, the nic index) must be unique, at most 15 characters and differ from every bridge: ${lib.concatStringsSep ", " tapNames}";
+      }
+    ];
 
-    # qemu attaches a vm to a host bridge through its bridge helper, which only
-    # touches the bridges listed in /etc/qemu/bridge.conf
+    # no vm unit uses the bridge helper; it stays installed so that switching
+    # back to an older generation finds what that generation's vm units need
     security.wrappers.qemu-bridge-helper = {
       setuid = true;
       owner  = "root";
@@ -124,11 +133,12 @@ in {
     in {
       description       = "QEMU VM: ${name}";
       wantedBy          = [ "multi-user.target" ];
-      after             = lib.optionals (v.pciHosts != []) [ "vfio-pci-bind.service" ]
+      after             = [ "network.target" ]
+                            ++ lib.optionals (v.pciHosts != []) [ "vfio-pci-bind.service" ]
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
       requires          = lib.optionals (v.pciHosts != []) [ "vfio-pci-bind.service" ]
                             ++ lib.optionals useBaseImage [ "prepare-qemu-image-${v.baseImage}.service" ];
-      path              = [ pkgs.qemu pkgs.socat ];
+      path              = [ pkgs.qemu pkgs.socat pkgs.iproute2 ];
       # never bounce a running vm on nixos-rebuild switch; unit changes (new qemu,
       # image, settings) take effect on the next manual restart or host reboot
       restartIfChanged  = false;
@@ -138,7 +148,13 @@ in {
         Restart        = v.restart;
         ReadWritePaths = [ imageDirectory ];
         RuntimeDirectory = runtimeDirectory name;
-        ExecStartPre   = pkgs.writeShellScript "qemu-${name}-pre.sh" preScript;
+        ExecStartPre   = [
+          (pkgs.writeShellScript "qemu-${name}-pre.sh" preScript)
+          (pkgs.writeShellScript "qemu-${name}-taps-up.sh" ''
+            set -euo pipefail
+            ${helpers.mkTapUp v.hostBridges name v.smp}
+          '')
+        ];
         ExecStart      = ''
           ${pkgs.qemu}/bin/qemu-system-x86_64 \
             ${helpers.prettyArgs (
@@ -184,6 +200,7 @@ in {
             )}
         '';
         ExecStop       = pkgs.writeShellScript "qemu-${name}-stop.sh" stopScript;
+        ExecStopPost   = pkgs.writeShellScript "qemu-${name}-taps-down.sh" (helpers.mkTapDown v.hostBridges name);
         # qemu quits cleanly on SIGTERM, without involving the guest
         KillSignal     = "SIGTERM";
         TimeoutStopSec = v.stopTimeout + 30;
