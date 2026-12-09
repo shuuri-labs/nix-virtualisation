@@ -22,7 +22,8 @@ rec {
 
   # every pci device the module adds gets a fixed slot on pcie.0, in the order
   # qemu used to hand them out on its own: command-line order from slot 02,
-  # with an if=virtio root disk last because qemu creates it after every -device
+  # with a virtio-blk root disk last, where qemu put it when it was attached
+  # with -drive if=virtio
   pciSlots = v: let
     order = lib.optional v.rootScsi "scsi"
       ++ [ "ehci" ]

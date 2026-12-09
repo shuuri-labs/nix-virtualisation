@@ -151,7 +151,8 @@ in {
                    "-drive"  "file=${imageDirectory}/${name}.qcow2,if=none,id=drive0,format=qcow2"
                    "-device" "scsi-hd,drive=drive0"
                  ] else [
-                   "-drive" "file=${imageDirectory}/${name}.qcow2,if=virtio,format=qcow2,addr=${helpers.slotAddr slots.disk}"
+                   "-drive"  "file=${imageDirectory}/${name}.qcow2,if=none,id=drive0,format=qcow2"
+                   "-device" "virtio-blk-pci,drive=drive0,${helpers.pinned slots.disk}"
                  ])
 
               # core machine options
